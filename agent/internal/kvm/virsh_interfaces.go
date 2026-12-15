@@ -9,6 +9,7 @@ func (p *VirshProvider) validateVMDeviceInterfaceUpdates(requests []VMDeviceInte
 	interfaceByName := make(map[string]VMConfigInterface, len(config.Interfaces))
 	interfaceByMAC := make(map[string]VMConfigInterface, len(config.Interfaces))
 	networkPools := p.networkPoolsByName()
+	hostBridges := p.hostBridgesByName()
 	for _, iface := range config.Interfaces {
 		if strings.TrimSpace(iface.Name) != "" {
 			interfaceByName[iface.Name] = iface
@@ -36,7 +37,7 @@ func (p *VirshProvider) validateVMDeviceInterfaceUpdates(requests []VMDeviceInte
 		if !ok {
 			return nil, fmt.Errorf("interface target not found")
 		}
-		update := domainInterfaceUpdateForSource(current.Type, source, networkPools)
+		update := domainInterfaceUpdateForSource(current.Type, source, networkPools, hostBridges)
 		key := firstNonEmptyString(strings.ToLower(strings.TrimSpace(current.MAC)), strings.TrimSpace(current.Name))
 		if seen[key] {
 			continue
@@ -49,6 +50,7 @@ func (p *VirshProvider) validateVMDeviceInterfaceUpdates(requests []VMDeviceInte
 
 func (p *VirshProvider) validateVMDeviceNewInterfaces(requests []VMDeviceNewInterface) ([]domainInterfaceXMLFragment, error) {
 	networkPools := p.networkPoolsByName()
+	hostBridges := p.hostBridgesByName()
 	items := make([]domainInterfaceXMLFragment, 0, len(requests))
 	for _, iface := range requests {
 		source := strings.TrimSpace(iface.Source)
@@ -62,12 +64,13 @@ func (p *VirshProvider) validateVMDeviceNewInterfaces(requests []VMDeviceNewInte
 		if !supportedVMInterfaceModel(model) {
 			return nil, fmt.Errorf("unsupported interface model")
 		}
-		update := domainInterfaceUpdateForSource("network", source, networkPools)
+		update := domainInterfaceUpdateForSource("network", source, networkPools, hostBridges)
 		items = append(items, domainInterfaceXMLFragment{
-			Type:       firstNonEmptyString(update.Type, "network"),
-			SourceAttr: firstNonEmptyString(update.SourceAttr, "network"),
-			Source:     update.Source,
-			Model:      model,
+			Type:        firstNonEmptyString(update.Type, "network"),
+			SourceAttr:  firstNonEmptyString(update.SourceAttr, "network"),
+			Source:      update.Source,
+			Model:       model,
+			VirtualPort: update.VirtualPort,
 		})
 	}
 	return items, nil
@@ -147,6 +150,18 @@ func (p *VirshProvider) networkPoolsByName() map[string]NetworkPool {
 	return items
 }
 
+func (p *VirshProvider) hostBridgesByName() map[string]HostBridge {
+	bridges, err := p.ListHostBridges()
+	if err != nil {
+		return map[string]HostBridge{}
+	}
+	items := make(map[string]HostBridge, len(bridges))
+	for _, bridge := range bridges {
+		items[bridge.Name] = bridge
+	}
+	return items
+}
+
 func (p *VirshProvider) changeLiveInterface(vmName string, action vmInterfaceUpdateAction) error {
 	if sameInterfaceSource(action.Current, action.Update) {
 		return nil
@@ -222,13 +237,27 @@ func supportedVMInterfaceModel(model string) bool {
 	}
 }
 
-func domainInterfaceUpdateForSource(currentType string, source string, pools map[string]NetworkPool) domainInterfaceSourceUpdate {
+func domainInterfaceUpdateForSource(currentType string, source string, pools map[string]NetworkPool, bridges map[string]HostBridge) domainInterfaceSourceUpdate {
 	source = strings.TrimSpace(source)
 	if pool, ok := pools[source]; ok {
 		if strings.EqualFold(strings.TrimSpace(pool.Forward), "bridge") && strings.TrimSpace(pool.Bridge) != "" {
-			return domainInterfaceSourceUpdate{Type: "bridge", SourceAttr: "bridge", Source: strings.TrimSpace(pool.Bridge)}
+			update := domainInterfaceSourceUpdate{Type: "bridge", SourceAttr: "bridge", Source: strings.TrimSpace(pool.Bridge)}
+			if pool.OpenVSwitch {
+				update.VirtualPort = "openvswitch"
+			}
+			return update
 		}
 		return domainInterfaceSourceUpdate{Type: "network", SourceAttr: "network", Source: strings.TrimSpace(pool.Name)}
+	}
+	// Host bridges managed outside libvirt (the usual Open vSwitch
+	// wiring) are selectable sources too: attach directly to the
+	// bridge device, with an openvswitch virtualport for OVS bridges.
+	if bridge, ok := bridges[source]; ok {
+		update := domainInterfaceSourceUpdate{Type: "bridge", SourceAttr: "bridge", Source: bridge.Name}
+		if strings.EqualFold(strings.TrimSpace(bridge.Type), "openvswitch") {
+			update.VirtualPort = "openvswitch"
+		}
+		return update
 	}
 	interfaceType := strings.ToLower(strings.TrimSpace(currentType))
 	return domainInterfaceSourceUpdate{Type: interfaceType, SourceAttr: interfaceSourceAttrName(interfaceType), Source: source}

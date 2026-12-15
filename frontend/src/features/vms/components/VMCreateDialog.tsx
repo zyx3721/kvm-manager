@@ -3,11 +3,13 @@ import { FolderPlusIcon, XIcon } from 'lucide-react';
 import { toast } from 'sonner';
 
 import {
+  fetchHostBridges,
   fetchISOFiles,
   fetchNetworkPools,
   fetchStoragePools,
   fetchVMs,
   type Host,
+  type HostBridge,
   type ISOFile,
   type NetworkPool,
   type StoragePool,
@@ -22,6 +24,7 @@ import {
   replaceDiskTargetAndExtension,
 } from '../utils/createDisk';
 import { buildBlankCreatePayload, buildXMLCreatePayload } from '../utils/createSubmit';
+import { networkSourceOptions } from '../networkSourceOptions';
 import { runVMCreate } from '../utils/runVMCreate';
 import { DialogTabs, type VMDialogTab } from './DialogTabs';
 import {
@@ -64,6 +67,7 @@ export function VMCreateDialog({ hosts, onClose }: { hosts: Host[]; onClose: () 
   const [agentId, setAgentId] = useState(hosts[0]?.id || '');
   const [storagePools, setStoragePools] = useState<StoragePool[]>([]);
   const [networkPools, setNetworkPools] = useState<NetworkPool[]>([]);
+  const [hostBridges, setHostBridges] = useState<HostBridge[]>([]);
   const [isoFiles, setISOFiles] = useState<ISOFile[]>([]);
   const [templates, setTemplates] = useState<VirtualMachine[]>([]);
   const [templateId, setTemplateId] = useState('');
@@ -110,15 +114,21 @@ export function VMCreateDialog({ hosts, onClose }: { hosts: Host[]; onClose: () 
     if (!agentId) return;
     setStoragePools([]);
     setNetworkPools([]);
+    setHostBridges([]);
     setISOFiles([]);
-    Promise.all([fetchStoragePools(agentId), fetchNetworkPools(agentId)])
-      .then(([storage, network]) => {
+    Promise.all([
+      fetchStoragePools(agentId),
+      fetchNetworkPools(agentId),
+      fetchHostBridges(agentId).catch(() => ({ items: [] as HostBridge[], total: 0 })),
+    ])
+      .then(([storage, network, bridges]) => {
         setStoragePools(storage.items);
         setNetworkPools(network.items);
+        setHostBridges(bridges.items);
         setDiskPool(storage.items[0]?.name || '');
         setISOPool(storage.items[0]?.name || '');
         setExtraDisks([]);
-        setNetworkSource(network.items[0]?.name || '');
+        setNetworkSource(network.items[0]?.name || bridges.items[0]?.name || '');
       })
       .catch(error => toast.error(error instanceof Error ? error.message : '读取宿主机资源池失败'));
   }, [agentId]);
@@ -178,11 +188,7 @@ export function VMCreateDialog({ hosts, onClose }: { hosts: Host[]; onClose: () 
     label: pool.name,
     tooltip: pool.path || '-',
   }));
-  const networkOptions = networkPools.map(pool => ({
-    value: pool.name,
-    label: pool.name,
-    tooltip: pool.bridge || pool.forward || '-',
-  }));
+  const networkOptions = networkSourceOptions(networkPools, hostBridges);
   const isoOptions = [
     { value: '', label: '不挂载 ISO' },
     ...isoFiles.map(file => ({ value: file.path, label: file.name, tooltip: file.path })),

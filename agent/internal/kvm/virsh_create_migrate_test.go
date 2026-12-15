@@ -25,7 +25,7 @@ func TestExtractDomainXMLRejectsMissingDomain(t *testing.T) {
 }
 
 func TestCreateNetworkArgUsesLibvirtNetworkName(t *testing.T) {
-	got := createNetworkArg("br172", "virtio", nil)
+	got := createNetworkArg("br172", "virtio", nil, nil)
 	want := "network=br172,model=virtio"
 	if got != want {
 		t.Fatalf("unexpected network arg: want %q, got %q", want, got)
@@ -35,7 +35,7 @@ func TestCreateNetworkArgUsesLibvirtNetworkName(t *testing.T) {
 func TestCreateNetworkArgUsesBridgeDeviceForBridgePool(t *testing.T) {
 	got := createNetworkArg("br51", "virtio", map[string]NetworkPool{
 		"br51": {Name: "br51", Bridge: "br0", Forward: "bridge"},
-	})
+	}, nil)
 	want := "bridge=br0,model=virtio"
 	if got != want {
 		t.Fatalf("unexpected bridge network arg: want %q, got %q", want, got)

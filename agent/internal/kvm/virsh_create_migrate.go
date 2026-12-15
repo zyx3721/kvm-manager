@@ -78,7 +78,7 @@ func (p *VirshProvider) CreateVM(request VMCreateRequest) (VMConfig, error) {
 		args = append(args, "--disk", createDiskArg(volumes[index].Path, disk.Bus, disk.Format))
 	}
 	args = append(args, "--disk", createCDROMDiskArg(request.ISOPath, request.ISOBus))
-	networkArg := createNetworkArg(request.NetworkSource, request.NetworkModel, p.networkPoolsByName())
+	networkArg := createNetworkArg(request.NetworkSource, request.NetworkModel, p.networkPoolsByName(), p.hostBridgesByName())
 	args = append(args,
 		"--network", networkArg,
 		"--graphics", createGraphicsArg(request.Graphics, request.ConsolePassword),
@@ -736,11 +736,22 @@ func createCDROMDiskArg(path string, bus string) string {
 	return strings.Join(parts, ",")
 }
 
-func createNetworkArg(source string, model string, pools map[string]NetworkPool) string {
+func createNetworkArg(source string, model string, pools map[string]NetworkPool, bridges map[string]HostBridge) string {
 	source = strings.TrimSpace(source)
 	model = strings.TrimSpace(model)
 	if pool, ok := pools[source]; ok && strings.EqualFold(strings.TrimSpace(pool.Forward), "bridge") && strings.TrimSpace(pool.Bridge) != "" {
-		return "bridge=" + strings.TrimSpace(pool.Bridge) + ",model=" + model
+		arg := "bridge=" + strings.TrimSpace(pool.Bridge)
+		if pool.OpenVSwitch {
+			arg += ",virtualport_type=openvswitch"
+		}
+		return arg + ",model=" + model
+	}
+	if bridge, ok := bridges[source]; ok {
+		arg := "bridge=" + bridge.Name
+		if strings.EqualFold(strings.TrimSpace(bridge.Type), "openvswitch") {
+			arg += ",virtualport_type=openvswitch"
+		}
+		return arg + ",model=" + model
 	}
 	return "network=" + source + ",model=" + model
 }
