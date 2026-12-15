@@ -37,6 +37,7 @@ func New(provider kvm.Provider, logger *slog.Logger, auth security.Authenticator
 	mux.Handle("POST /v1/storage-pools/", auth.Middleware(http.HandlerFunc(r.handleStoragePoolRoute)))
 	mux.Handle("PUT /v1/storage-pools/", auth.Middleware(http.HandlerFunc(r.handleStoragePoolRoute)))
 	mux.Handle("DELETE /v1/storage-pools/", auth.Middleware(http.HandlerFunc(r.handleStoragePoolRoute)))
+	mux.Handle("GET /v1/host/bridges", auth.Middleware(http.HandlerFunc(r.handleHostBridges)))
 	mux.Handle("GET /v1/network-pools", auth.Middleware(http.HandlerFunc(r.handleNetworkPools)))
 	mux.Handle("POST /v1/network-pools", auth.Middleware(http.HandlerFunc(r.handleNetworkPools)))
 	mux.Handle("PUT /v1/network-pools/", auth.Middleware(http.HandlerFunc(r.handleNetworkPoolRoute)))
@@ -216,6 +217,15 @@ func (r *Router) handleDeleteStoragePool(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (r *Router) handleHostBridges(w http.ResponseWriter, req *http.Request) {
+	items, err := r.provider.ListHostBridges()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "list_host_bridges_failed", "读取宿主机桥接设备失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
 func (r *Router) handleNetworkPools(w http.ResponseWriter, req *http.Request) {

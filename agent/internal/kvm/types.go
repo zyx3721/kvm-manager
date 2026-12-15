@@ -427,6 +427,16 @@ type NetworkFixedAddress struct {
 	MAC     string `json:"mac"`
 }
 
+// HostBridge is a bridge device present on the host, independent of any
+// libvirt network definition. Type is "openvswitch" or "linux-bridge";
+// State is "up", "down" or "unknown" (OVS internal interfaces often
+// report unknown while forwarding normally).
+type HostBridge struct {
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	State string `json:"state"`
+}
+
 type NetworkPoolCreateRequest struct {
 	Name         string `json:"name"`
 	Subnet       string `json:"subnet"`
@@ -483,6 +493,7 @@ type Provider interface {
 	UpdateStoragePoolState(poolName string, request PoolStateUpdateRequest) error
 	UpdateStoragePoolAutostart(poolName string, request PoolAutostartUpdateRequest) error
 	ListNetworkPools() ([]NetworkPool, error)
+	ListHostBridges() ([]HostBridge, error)
 	CreateNetworkPool(request NetworkPoolCreateRequest) (NetworkPool, error)
 	DeleteNetworkPool(poolName string) error
 	UpdateNetworkPoolState(poolName string, request PoolStateUpdateRequest) error

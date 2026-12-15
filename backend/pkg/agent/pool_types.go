@@ -19,6 +19,14 @@ type NetworkFixedAddress struct {
 	MAC     string `json:"mac"`
 }
 
+// HostBridge mirrors the agent's host bridge device entry. Type is
+// "openvswitch" or "linux-bridge"; State is "up", "down" or "unknown".
+type HostBridge struct {
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	State string `json:"state"`
+}
+
 type NetworkPoolCreateRequest struct {
 	Name         string `json:"name"`
 	Subnet       string `json:"subnet"`
