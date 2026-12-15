@@ -406,6 +406,33 @@ func (r *router) handleUpdateStoragePoolAutostart(w http.ResponseWriter, req *ht
 	writeJSON(w, http.StatusOK, map[string]bool{"autostart": body.Autostart})
 }
 
+// handleHostBridges lists bridge devices present on the host itself
+// (Open vSwitch / Linux bridges managed outside libvirt), so VM network
+// source selectors can offer them next to libvirt network pools.
+func (r *router) handleHostBridges(w http.ResponseWriter, req *http.Request) {
+	if !r.ensureNetworkPoolReadPermission(w, req) {
+		return
+	}
+	agentID, action, ok := parseHostResourcePath(req.URL.Path, "/api/host-bridges/")
+	if !ok || action != "" {
+		writeError(w, http.StatusNotFound, "not_found", "接口不存在")
+		return
+	}
+	agentRecord, token, ok := r.agentTokenForHost(w, req, agentID)
+	if !ok {
+		return
+	}
+	client := agent.NewClient(agentRecord.TLSInsecure)
+	cfg := agent.Config{Endpoint: agentRecord.Endpoint, Token: token, TLSInsecure: agentRecord.TLSInsecure}
+	items, err := client.ListHostBridges(req.Context(), cfg)
+	if err != nil {
+		r.logger.Error("agent list host bridges failed", "error", err, "agent", agentID)
+		writeError(w, http.StatusServiceUnavailable, "agent_host_bridges_failed", agent.UserFacingErrorMessage(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
 func (r *router) handleNetworkPoolRoute(w http.ResponseWriter, req *http.Request) {
 	if req.Method == http.MethodGet {
 		if !r.ensureNetworkPoolReadPermission(w, req) {

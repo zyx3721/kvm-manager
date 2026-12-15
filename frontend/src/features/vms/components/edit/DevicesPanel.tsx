@@ -4,9 +4,11 @@ import { toast } from 'sonner';
 import { SelectMenu } from '../../../../components/kvm/SelectMenu';
 import { KvmTooltip } from '../../../../components/kvm/StatusBadge';
 import {
+  fetchHostBridges,
   fetchNetworkPools,
   fetchStoragePools,
   updateVMDevices,
+  type HostBridge,
   type NetworkPool,
   type StoragePool,
   type VMConfig,
@@ -19,6 +21,7 @@ import { DeviceField } from './DeviceField';
 import { CardSection, InlineNotice, SummaryCard, fieldStyle, inputClass } from './EditShared';
 import { NewDiskCard, volumeExtensionForFormat, type NewDiskDraft } from './NewDiskCard';
 import { isVMRunning } from '../../utils/vmStatus';
+import { networkSourceOptions } from '../../networkSourceOptions';
 const bytesPerGB = 1024 ** 3;
 const interfaceModelOptions = ['virtio', 'e1000', 'e1000e', 'rtl8139', 'vmxnet3'].map(value => ({
   value,
@@ -68,6 +71,7 @@ export function DevicesPanel({
     [config?.interfaces]
   );
   const [networkPools, setNetworkPools] = useState<NetworkPool[]>([]);
+  const [hostBridges, setHostBridges] = useState<HostBridge[]>([]);
   const [storagePools, setStoragePools] = useState<StoragePool[]>([]);
   const [interfacePools, setInterfacePools] = useState<Record<string, string>>({});
   const [deletedInterfaces, setDeletedInterfaces] = useState<Record<string, boolean>>({});
@@ -139,10 +143,15 @@ export function DevicesPanel({
     if (!vm.hostId) return;
     let ignore = false;
     setLoading(true);
-    Promise.all([fetchNetworkPools(vm.hostId), fetchStoragePools(vm.hostId)])
-      .then(([networkBody, storageBody]) => {
+    Promise.all([
+      fetchNetworkPools(vm.hostId),
+      fetchStoragePools(vm.hostId),
+      fetchHostBridges(vm.hostId).catch(() => ({ items: [] as HostBridge[], total: 0 })),
+    ])
+      .then(([networkBody, storageBody, bridgeBody]) => {
         if (ignore) return;
         setNetworkPools(networkBody.items);
+        setHostBridges(bridgeBody.items);
         setStoragePools(storageBody.items);
         setInterfacePools(
           Object.fromEntries(
@@ -290,12 +299,14 @@ export function DevicesPanel({
     ]);
   }
 
+  const sourceOptions = networkSourceOptions(networkPools, hostBridges);
+
   function addInterface() {
     setNewInterfaces(current => [
       ...current,
       {
         id: `${Date.now()}-${current.length}`,
-        source: networkPools[0]?.name || '',
+        source: sourceOptions[0]?.value || '',
         model: 'virtio',
       },
     ]);
@@ -342,15 +353,11 @@ export function DevicesPanel({
                     <SelectMenu
                       value={value}
                       disabled={
-                        running || deleting || loading || saving || networkPools.length === 0
+                        running || deleting || loading || saving || sourceOptions.length === 0
                       }
                       placeholder="选择网络池"
                       maxVisibleItems={4}
-                      options={networkPools.map(pool => ({
-                        value: pool.name,
-                        label: pool.name,
-                        tooltip: networkPoolTooltip(pool),
-                      }))}
+                      options={sourceOptions}
                       onChange={next => setInterfacePools(current => ({ ...current, [key]: next }))}
                     />
                     <IconAction
@@ -380,14 +387,10 @@ export function DevicesPanel({
                 <DeviceField label="网络池">
                   <SelectMenu
                     value={item.source}
-                    disabled={running || loading || saving || networkPools.length === 0}
+                    disabled={running || loading || saving || sourceOptions.length === 0}
                     placeholder="选择网络池"
                     maxVisibleItems={4}
-                    options={networkPools.map(pool => ({
-                      value: pool.name,
-                      label: pool.name,
-                      tooltip: networkPoolTooltip(pool),
-                    }))}
+                    options={sourceOptions}
                     onChange={source =>
                       setNewInterfaces(current =>
                         current.map(next => (next.id === item.id ? { ...next, source } : next))
@@ -421,7 +424,7 @@ export function DevicesPanel({
           ))}
           <button
             type="button"
-            disabled={running || loading || saving || networkPools.length === 0}
+            disabled={running || loading || saving || sourceOptions.length === 0}
             onClick={addInterface}
             className="kvm-action-button inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             style={{
@@ -666,10 +669,6 @@ function networkPoolValueForInterface(iface: VMConfig['interfaces'][number], poo
 
 function interfaceKey(item: VMConfig['interfaces'][number]) {
   return item.name || item.mac || `${item.type}:${item.source}:${item.model}`;
-}
-
-function networkPoolTooltip(pool: NetworkPool) {
-  return [pool.bridge || '-', pool.forward || 'isolated'].join(' · ');
 }
 
 function gbInputToBytes(value: string | undefined) {

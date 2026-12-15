@@ -628,6 +628,12 @@ export type NetworkPool = {
   openVSwitch: boolean;
 };
 
+export type HostBridge = {
+  name: string;
+  type: string;
+  state: string;
+};
+
 export type NetworkFixedAddress = {
   address: string;
   mac: string;
@@ -1228,6 +1234,10 @@ export function updateStoragePoolAutostart(agentId: string, poolName: string, au
 
 export function fetchNetworkPools(agentId: string) {
   return apiRequest<ListResponse<NetworkPool>>(`/api/network-pools/${encodeURIComponent(agentId)}`);
+}
+
+export function fetchHostBridges(agentId: string) {
+  return apiRequest<ListResponse<HostBridge>>(`/api/host-bridges/${encodeURIComponent(agentId)}`);
 }
 
 export function createNetworkPool(agentId: string, payload: NetworkPoolCreatePayload) {

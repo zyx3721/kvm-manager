@@ -76,7 +76,12 @@ func runVMMigrationPrecheck(ctx context.Context, sourceCfg agent.Config, sourceT
 	if err != nil {
 		return report.withFailure("target-network", "目标网络池", "检查目标宿主机网络池失败："+agent.UserFacingErrorMessage(err), http.StatusServiceUnavailable, "vm_migrate_network_precheck_failed")
 	}
-	if err := validateMigrationNetworkPools(sourceConfig.Interfaces, targetNetworks); err != nil {
+	// Host bridges cover Open vSwitch / Linux bridges managed outside
+	// libvirt. An older agent without this endpoint must not block
+	// migration of network-attached VMs, so a failure here degrades to
+	// the previous libvirt-network-only matching instead of failing.
+	targetBridges, _ := targetClient.ListHostBridges(ctx, targetCfg)
+	if err := validateMigrationNetworkPools(sourceConfig.Interfaces, targetNetworks, targetBridges); err != nil {
 		return report.withFailure("target-network", "目标网络池", err.Error(), http.StatusBadRequest, "vm_migrate_network_mismatch")
 	}
 	report.addPassed("target-network", "目标网络池", "目标宿主机网络池或桥接设备匹配")
@@ -197,7 +202,7 @@ func validateMigrationTargetVMName(vmName string, targetVMs []agent.VirtualMachi
 	return nil
 }
 
-func validateMigrationNetworkPools(interfaces []agent.VMConfigInterface, targetPools []agent.NetworkPool) error {
+func validateMigrationNetworkPools(interfaces []agent.VMConfigInterface, targetPools []agent.NetworkPool, targetBridges []agent.HostBridge) error {
 	targetByName := make(map[string]agent.NetworkPool, len(targetPools))
 	targetByBridge := make(map[string]agent.NetworkPool, len(targetPools))
 	for _, pool := range targetPools {
@@ -206,16 +211,38 @@ func validateMigrationNetworkPools(interfaces []agent.VMConfigInterface, targetP
 			targetByBridge[strings.ToLower(strings.TrimSpace(pool.Bridge))] = pool
 		}
 	}
+	hostBridgeByName := make(map[string]agent.HostBridge, len(targetBridges))
+	for _, bridge := range targetBridges {
+		hostBridgeByName[strings.ToLower(strings.TrimSpace(bridge.Name))] = bridge
+	}
 	for _, iface := range interfaces {
 		source := strings.TrimSpace(iface.Source)
 		if source == "" {
 			continue
 		}
-		pool, ok := targetByName[strings.ToLower(source)]
+		key := strings.ToLower(source)
+		// Interfaces attached directly to a bridge (type='bridge', the
+		// usual Open vSwitch wiring) only need the same bridge device on
+		// the target host; libvirt does not require a libvirt network
+		// for them, and OVS bridges managed by the host network stack
+		// have none. Accept a matching host bridge, or a libvirt
+		// network wrapping that bridge.
+		if strings.EqualFold(strings.TrimSpace(iface.Type), "bridge") {
+			if bridge, ok := hostBridgeByName[key]; ok {
+				if !migrationHostBridgeIsActive(bridge.State) {
+					return newMigratePrecheckError("目标宿主机桥接设备 %s 当前不是 up 状态", source)
+				}
+				continue
+			}
+		}
+		pool, ok := targetByName[key]
 		if !ok {
-			pool, ok = targetByBridge[strings.ToLower(source)]
+			pool, ok = targetByBridge[key]
 		}
 		if !ok {
+			if bridge, bridgeOK := hostBridgeByName[key]; bridgeOK && migrationHostBridgeIsActive(bridge.State) {
+				continue
+			}
 			return newMigratePrecheckError("目标宿主机缺少网络池或桥接设备 %s", source)
 		}
 		if !migrationNetworkPoolIsActive(pool.State) {
@@ -223,6 +250,17 @@ func validateMigrationNetworkPools(interfaces []agent.VMConfigInterface, targetP
 		}
 	}
 	return nil
+}
+
+func migrationHostBridgeIsActive(state string) bool {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "", "up", "unknown":
+		// OVS internal interfaces commonly report operstate "unknown"
+		// while forwarding normally, so unknown must not block.
+		return true
+	default:
+		return false
+	}
 }
 
 func migrationNetworkPoolIsActive(state string) bool {

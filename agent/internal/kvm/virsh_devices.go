@@ -16,16 +16,18 @@ type domainDiskXMLFragment struct {
 }
 
 type domainInterfaceXMLFragment struct {
-	Type       string
-	SourceAttr string
-	Source     string
-	Model      string
+	Type        string
+	SourceAttr  string
+	Source      string
+	Model       string
+	VirtualPort string
 }
 
 type domainInterfaceSourceUpdate struct {
-	Type       string
-	SourceAttr string
-	Source     string
+	Type        string
+	SourceAttr  string
+	Source      string
+	VirtualPort string
 }
 
 type vmInterfaceUpdateAction struct {
@@ -244,9 +246,29 @@ func encodeUpdatedInterfaceTokens(encoder *xml.Encoder, tokens []xml.Token, upda
 		}
 		return nil
 	}
+	virtualPortSeen := false
+	skipVirtualPortDepth := 0
 	for _, token := range tokens {
 		switch item := token.(type) {
 		case xml.StartElement:
+			if skipVirtualPortDepth > 0 {
+				skipVirtualPortDepth++
+				continue
+			}
+			if item.Name.Local == "virtualport" {
+				virtualPortSeen = true
+				if update.VirtualPort == "" {
+					// Drop a stale openvswitch virtualport when the
+					// interface no longer attaches to an OVS bridge;
+					// other virtualport types are left untouched.
+					if strings.EqualFold(attrValue(item.Attr, "type"), "openvswitch") {
+						skipVirtualPortDepth = 1
+						continue
+					}
+				} else {
+					setAttr(&item.Attr, "type", update.VirtualPort)
+				}
+			}
 			if item.Name.Local == "interface" && update.Type != "" {
 				setAttr(&item.Attr, "type", update.Type)
 			}
@@ -257,13 +279,54 @@ func encodeUpdatedInterfaceTokens(encoder *xml.Encoder, tokens []xml.Token, upda
 			if err := encoder.EncodeToken(item); err != nil {
 				return err
 			}
+		case xml.EndElement:
+			if skipVirtualPortDepth > 0 {
+				skipVirtualPortDepth--
+				continue
+			}
+			if err := encoder.EncodeToken(token); err != nil {
+				return err
+			}
+			if item.Name.Local == "source" && update.VirtualPort != "" && !virtualPortSeen {
+				// Insert right after </source>; an existing virtualport
+				// element later in the token stream is updated in
+				// place instead of duplicated.
+				if !interfaceTokensHaveVirtualPort(tokens) {
+					if err := encodeVirtualPortElement(encoder, update.VirtualPort); err != nil {
+						return err
+					}
+					virtualPortSeen = true
+				}
+			}
 		default:
+			if skipVirtualPortDepth > 0 {
+				continue
+			}
 			if err := encoder.EncodeToken(token); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+func interfaceTokensHaveVirtualPort(tokens []xml.Token) bool {
+	for _, token := range tokens {
+		if item, ok := token.(xml.StartElement); ok && item.Name.Local == "virtualport" {
+			return true
+		}
+	}
+	return false
+}
+
+func encodeVirtualPortElement(encoder *xml.Encoder, virtualPortType string) error {
+	if err := encoder.EncodeToken(xml.StartElement{
+		Name: xml.Name{Local: "virtualport"},
+		Attr: []xml.Attr{{Name: xml.Name{Local: "type"}, Value: virtualPortType}},
+	}); err != nil {
+		return err
+	}
+	return encoder.EncodeToken(xml.EndElement{Name: xml.Name{Local: "virtualport"}})
 }
 
 func shouldDeleteInterfaceTokens(tokens []xml.Token, deleted map[string]bool) bool {
@@ -538,6 +601,11 @@ func encodeDomainInterfaceXMLFragment(encoder *xml.Encoder, iface domainInterfac
 	}
 	if err := encoder.EncodeToken(xml.EndElement{Name: xml.Name{Local: "source"}}); err != nil {
 		return err
+	}
+	if strings.TrimSpace(iface.VirtualPort) != "" {
+		if err := encodeVirtualPortElement(encoder, strings.TrimSpace(iface.VirtualPort)); err != nil {
+			return err
+		}
 	}
 	if err := encoder.EncodeToken(xml.StartElement{
 		Name: xml.Name{Local: "model"},

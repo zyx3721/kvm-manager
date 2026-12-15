@@ -88,6 +88,7 @@ func NewRouter(cfg config.Config, store *repository.Store, runtime *realtime.Ser
 	mux.Handle("POST /api/storage-pools/", r.requireAuth(http.HandlerFunc(r.handleStoragePoolRoute)))
 	mux.Handle("PUT /api/storage-pools/", r.requireAuth(http.HandlerFunc(r.handleStoragePoolRoute)))
 	mux.Handle("DELETE /api/storage-pools/", r.requireAuth(http.HandlerFunc(r.handleStoragePoolRoute)))
+	mux.Handle("GET /api/host-bridges/", r.requireAuth(http.HandlerFunc(r.handleHostBridges)))
 	mux.Handle("GET /api/network-pools/", r.requireAuth(http.HandlerFunc(r.handleNetworkPoolRoute)))
 	mux.Handle("POST /api/network-pools/", r.requireAuth(http.HandlerFunc(r.handleNetworkPoolRoute)))
 	mux.Handle("PUT /api/network-pools/", r.requireAuth(http.HandlerFunc(r.handleNetworkPoolRoute)))

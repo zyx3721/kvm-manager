@@ -6,8 +6,10 @@ import { toast } from 'sonner';
 import { KvmTooltip } from '../../../../components/kvm/StatusBadge';
 import { SelectMenu } from '../../../../components/kvm/SelectMenu';
 import {
+  fetchHostBridges,
   fetchNetworkPools,
   fetchStoragePools,
+  type HostBridge,
   type NetworkPool,
   type StoragePool,
   type VMConfig,
@@ -18,6 +20,7 @@ import { formatBytes, formatOSType } from '../../../../lib/format';
 import { runVMClone } from '../../utils/runVMClone';
 import { runVMTemplateCreate } from '../../utils/runVMTemplateCreate';
 import { isVMRunning } from '../../utils/vmStatus';
+import { networkSourceOptions } from '../../networkSourceOptions';
 import { PrimaryButton } from '../VMEditControls';
 import { fieldStyle, inputClass, InlineNotice } from './EditShared';
 
@@ -90,6 +93,7 @@ export function ClonePanel({
     Object.fromEntries(disks.map(disk => [disk.name, disk.pool]))
   );
   const [networkPools, setNetworkPools] = useState<NetworkPool[]>([]);
+  const [hostBridges, setHostBridges] = useState<HostBridge[]>([]);
   const [storagePools, setStoragePools] = useState<StoragePool[]>([]);
   const [busy, setBusy] = useState(false);
   const running = isVMRunning(vm.status);
@@ -154,6 +158,11 @@ export function ClonePanel({
         );
       })
       .catch(error => toast.error(error instanceof Error ? error.message : '读取网络池失败'));
+    fetchHostBridges(vm.hostId)
+      .then(bridgeBody => {
+        if (!ignore) setHostBridges(bridgeBody.items);
+      })
+      .catch(() => setHostBridges([]));
     fetchStoragePools(vm.hostId)
       .then(storageBody => {
         if (!ignore) setStoragePools(storageBody.items);
@@ -378,7 +387,7 @@ export function ClonePanel({
                           disabled={busy}
                           placeholder="选择网络池"
                           maxVisibleItems={4}
-                          options={networkPoolOptionsForInterface(item, networkPools)}
+                          options={networkPoolOptionsForInterface(item, networkPools, hostBridges)}
                           onChange={value =>
                             setInterfacePools(current => ({ ...current, [item.name]: value }))
                           }
@@ -752,13 +761,10 @@ function networkPoolValueForInterface(iface: VMConfig['interfaces'][number], poo
 
 function networkPoolOptionsForInterface(
   iface: VMConfig['interfaces'][number],
-  pools: NetworkPool[]
+  pools: NetworkPool[],
+  bridges: HostBridge[]
 ) {
-  const options = pools.map(pool => ({
-    value: pool.name,
-    label: pool.name,
-    tooltip: pool.bridge || '-',
-  }));
+  const options = networkSourceOptions(pools, bridges);
   const current = networkPoolValueForInterface(iface, pools);
   if (current && !options.some(option => option.value === current)) {
     return [{ value: current, label: current, tooltip: iface.source || '-' }, ...options];

@@ -418,6 +418,11 @@ type NetworkPoolListResponse struct {
 	Total int           `json:"total"`
 }
 
+type HostBridgeListResponse struct {
+	Items []HostBridge `json:"items"`
+	Total int          `json:"total"`
+}
+
 func NewClient(tlsInsecure bool) *Client {
 	return NewClientWithTimeout(tlsInsecure, 10*time.Second)
 }
@@ -573,6 +578,14 @@ func (c *Client) UpdateStoragePoolAutostart(ctx context.Context, cfg Config, poo
 func (c *Client) ListNetworkPools(ctx context.Context, cfg Config) ([]NetworkPool, error) {
 	var response NetworkPoolListResponse
 	if err := c.get(ctx, cfg, "/v1/network-pools", &response); err != nil {
+		return nil, err
+	}
+	return response.Items, nil
+}
+
+func (c *Client) ListHostBridges(ctx context.Context, cfg Config) ([]HostBridge, error) {
+	var response HostBridgeListResponse
+	if err := c.get(ctx, cfg, "/v1/host/bridges", &response); err != nil {
 		return nil, err
 	}
 	return response.Items, nil
